@@ -442,6 +442,16 @@ public class ChessGame {
         return board;
     }
 
+    private boolean isGameOver = false;
+
+    public boolean isGameOver() {
+        return isGameOver;
+    }
+
+    public void setGameOver(boolean gameOver) {
+        isGameOver = gameOver;
+    }
+
     @Override
     public String toString() {
         return "ChessGame{" +
