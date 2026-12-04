@@ -5,6 +5,7 @@ import client.*;
 import model.*;
 import websocket.messages.*;
 
+import java.lang.reflect.Array;
 import java.util.*;
 
 public class ChessClient implements ServerMessageHandler {
@@ -14,7 +15,8 @@ public class ChessClient implements ServerMessageHandler {
     private String currentUsername = null;
     private List<GameData> cachedGames = new ArrayList<>();
 
-    private enum State { LOGGED_OUT, LOGGED_IN, IN_GAME }
+    private enum State {LOGGED_OUT, LOGGED_IN, IN_GAME}
+
     private State state = State.LOGGED_OUT;
     private WebSocketFacade ws = null;
     private ChessGame currentGame = null;
@@ -164,23 +166,42 @@ public class ChessClient implements ServerMessageHandler {
         if (params.length < 1) {
             return "Usage: create <name>\n";
         }
-        var res = server.createGame(authToken, new CreateGameRequest(params[0]));
-        return "Created game " + res.gameID() + "\n";
+        String gameName = String.join(" ", params);
+        server.createGame(authToken, new CreateGameRequest(gameName));
+        return "Created game " + gameName + "\n";
     }
 
     private String listGames() throws ResponseException {
         var games = server.listGames(authToken);
+        cachedGames = Arrays.asList(games);
+        if (games.length == 0) {
+            return "No games found\n";
+        }
         var sb = new StringBuilder();
-        for (var g : games) {
+        for (int i = 0; i < games.length; i++) {
+            var g = games[i];
             String white = (g.whiteUsername() != null) ? g.whiteUsername() : "<available>";
             String black = (g.blackUsername() != null) ? g.blackUsername() : "<available>";
-            sb.append("ID: ").append(g.gameID())
-              .append(" | Name: ").append(g.gameName())
-              .append(" | White: ").append(white)
-              .append(" | Black: ").append(black)
-              .append("\n");
+            sb.append(i + 1).append(". ")
+                    .append("Name: ").append(g.gameName())
+                    .append(" | White: ").append(white)
+                    .append(" | Black: ").append(black)
+                    .append("\n");
         }
         return sb.toString();
+    }
+
+    private Integer getGameIDFromListNumber(String input) {
+        int index;
+        try {
+            index = Integer.parseInt(input);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (index < 1 || index > cachedGames.size()) {
+            return null;
+        }
+        return cachedGames.get(index - 1).gameID();
     }
 
     private String playGame(String[] params) throws ResponseException {
@@ -188,11 +209,9 @@ public class ChessClient implements ServerMessageHandler {
             return "Usage: play <id> [WHITE|BLACK]\n";
         }
 
-        int id;
-        try {
-            id = Integer.parseInt(params[0]);
-        } catch (NumberFormatException e) {
-            return "Error: Invalid game ID. Please enter a valid number.\n";
+        Integer gameID = getGameIDFromListNumber(params[0]);
+        if (gameID == null) {
+            return "Error: Invalid game number. Run 'list' to see available games.\n";
         }
 
         ChessGame.TeamColor color;
@@ -204,39 +223,24 @@ public class ChessClient implements ServerMessageHandler {
             return "Error: Invalid color. Please choose WHITE or BLACK.\n";
         }
 
-        server.joinGame(authToken, new JoinGameRequest(color, id));
-        connectWebSocket(id, color);
+        server.joinGame(authToken, new JoinGameRequest(color, gameID));
+        connectWebSocket(gameID, color);
         return "";
     }
 
     private String observeGame(String[] params) throws ResponseException {
         if (params.length < 1) {
-            return "Usage: observe <id>\n";
+            return "Usage: observe <number>\n";
         }
-
-        int id;
-        try {
-            id = Integer.parseInt(params[0]);
-        } catch (NumberFormatException e) {
-            return "Error: Invalid game ID. Please enter a valid number.\n";
+        Integer gameID = getGameIDFromListNumber(params[0]);
+        if (gameID == null) {
+            return "Error: Invalid game number. Run 'list' to see available games.\n";
         }
-
-        var games = server.listGames(authToken);
-        boolean exists = false;
-        for (var g : games) {
-            if (g.gameID() == id) {
-                exists = true;
-                break;
-            }
-        }
-        if (!exists) {
-            return "Error: Game " + id + " does not exist\n";
-        }
-        connectWebSocket(id, ChessGame.TeamColor.WHITE);
+        connectWebSocket(gameID, ChessGame.TeamColor.WHITE);
         return "";
     }
 
-    private void connectWebSocket(int gameID, ChessGame.TeamColor viewColor) throws ResponseException{
+    private void connectWebSocket(int gameID, ChessGame.TeamColor viewColor) throws ResponseException {
         ws = new WebSocketFacade(serverUrl, this);
         ws.connect(authToken, gameID);
         currentGameID = gameID;
@@ -361,8 +365,8 @@ public class ChessClient implements ServerMessageHandler {
         return "Commands:\n"
                 + "create <name>\n"
                 + "list\n"
-                + "play <id> [WHITE|BLACK]\n"
-                + "observe <id>\n"
+                + "play <number> [WHITE|BLACK]\n"
+                + "observe <number>\n"
                 + "logout\n"
                 + "help\n"
                 + "quit\n";

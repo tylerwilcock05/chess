@@ -25,7 +25,12 @@ public class WebSocketFacade extends Endpoint {
             this.session.addMessageHandler(new MessageHandler.Whole<String>() {
                 @Override
                 public void onMessage(String message) {
-                    handleIncomingMessage(message);
+                    try {
+                        handleIncomingMessage(message);
+                    } catch (Throwable t) {
+                        t.printStackTrace();
+                    }
+
                 }
             });
         } catch (Exception e) {
@@ -78,6 +83,9 @@ public class WebSocketFacade extends Endpoint {
 
     private void sendCommand(UserGameCommand command) throws ResponseException {
         try {
+            if (this.session == null || !this.session.isOpen()) {
+                throw new ResponseException(500, "No active WebSocket session");
+            }
             this.session.getBasicRemote().sendText(gson.toJson(command));
         } catch (IOException e) {
             throw new ResponseException(500, e.getMessage());

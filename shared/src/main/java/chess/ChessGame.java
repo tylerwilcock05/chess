@@ -67,7 +67,7 @@ public class ChessGame {
             validMoves.removeIf(move -> {
                 int r = move.getEndPosition().getRow();
                 int c = move.getEndPosition().getColumn();
-                return !isInCheckPos(turn, r, c, true).isEmpty();
+                return !isInCheckPos(piece.getTeamColor(), r, c, true).isEmpty();
             });
         }
         for (ChessMove move : validMoves) {
