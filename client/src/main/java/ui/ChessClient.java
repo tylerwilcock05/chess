@@ -299,7 +299,7 @@ public class ChessClient implements ServerMessageHandler {
         }
         ChessPosition pos = parsePosition(params[0]);
         if (pos == null) {
-            return "Error: invalid square. Use coordinates like e2 e4\n";
+            return "Error: invalid square. Use coordinates like e2\n";
         }
 
         Collection<ChessMove> moves = currentGame.validMoves(pos);
@@ -311,6 +311,32 @@ public class ChessClient implements ServerMessageHandler {
         }
         BoardRenderer.renderBoard(currentGame.getBoard(), perspective, pos, destinations);
         return "";
+    }
+
+    private ChessPosition parsePosition(String input) {
+        if (input == null || input.length() != 2) {
+            return null;
+        }
+        char colChar = Character.toLowerCase(input.charAt(0));
+        char rowChar = input.charAt(1);
+        if (colChar < 'a' || colChar > 'h' || rowChar < '1' || rowChar > '8') {
+            return null;
+        }
+        return new ChessPosition(rowChar - '0', colChar - 'a' + 1);
+    }
+
+    private ChessPiece.PieceType parsePromotion(String input) {
+        String p = input.toLowerCase();
+        if (p.equals("q") || p.equals("queen")) {
+            return ChessPiece.PieceType.QUEEN;
+        } else if (p.equals("r") || p.equals("rook")) {
+            return ChessPiece.PieceType.ROOK;
+        } else if (p.equals("b") || p.equals("bishop")) {
+            return ChessPiece.PieceType.BISHOP;
+        } else if (p.equals("n") || p.equals("knight")) {
+            return ChessPiece.PieceType.KNIGHT;
+        }
+        return null;
     }
 
     private String helpInGame() {
