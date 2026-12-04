@@ -1,17 +1,26 @@
 package ui;
 
-import chess.ChessGame;
+import chess.*;
 import client.*;
 import model.*;
+import websocket.messages.*;
 
 import java.util.*;
 
-public class ChessClient {
+public class ChessClient implements ServerMessageHandler {
     private final ServerFacade server;
     private final String serverUrl;
     private String authToken = null;
     private String currentUsername = null;
     private List<GameData> cachedGames = new ArrayList<>();
+
+    private enum State { LOGGED_OUT, LOGGED_IN, IN_GAME }
+    private State state = State.LOGGED_OUT;
+    private WebSocketFacade ws = null;
+    private ChessGame currentGame = null;
+    private int currentGameID = -1;
+    private ChessGame.TeamColor perspective = ChessGame.TeamColor.WHITE;
+    private boolean awaitingResignConfirm = false;
 
     public ChessClient(String serverUrl) {
         this.serverUrl = serverUrl;
@@ -19,7 +28,13 @@ public class ChessClient {
     }
 
     public String getStatePrompt() {
-        return (authToken == null) ? "[LOGGED_OUT]" : "[LOGGED_IN]";
+        if (state == State.LOGGED_OUT) {
+            return "[LOGGED_OUT]";
+        } else if (state == State.LOGGED_IN) {
+            return "[LOGGED_IN]";
+        } else {
+            return "[IN_GAME]";
+        }
     }
 
     public String eval(String input) {
@@ -31,7 +46,27 @@ public class ChessClient {
         var cmd = tokens[0].toLowerCase();
         var params = Arrays.copyOfRange(tokens, 1, tokens.length);
 
-        return (authToken == null) ? evalPreLogin(cmd, params) : evalPostLogin(cmd, params);
+        if (state == State.LOGGED_OUT) {
+            return evalPreLogin(cmd, params);
+        } else if (state == State.LOGGED_IN) {
+            return evalPostLogin(cmd, params);
+        } else {
+            return evalInGame(cmd, params);
+        }
+    }
+
+    @Override
+    public void notify(ServerMessage message) {
+        if (message instanceof LoadGameMessage loadMsg) {
+            this.currentGame = loadMsg.getGame();
+            System.out.println();
+            BoardRenderer.renderBoard(currentGame.getBoard(), perspective);
+        } else if (message instanceof NotificationMessage notifMsg) {
+            System.out.println("\n" + notifMsg.getMessage());
+        } else if (message instanceof ErrorMessage errMsg) {
+            System.out.println("\n" + errMsg.getErrorMessage());
+        }
+        System.out.print("\n" + getStatePrompt() + " >>> ");
     }
 
     private String evalPreLogin(String cmd, String[] params) {
@@ -74,12 +109,44 @@ public class ChessClient {
         }
     }
 
+    private String evalInGame(String cmd, String[] params) {
+        try {
+            if (awaitingResignConfirm) {
+                awaitingResignConfirm = false;
+                if (cmd.equals("yes") || cmd.equals("y")) {
+                    ws.resign(authToken, currentGameID);
+                    return "";
+                }
+                return "Resign cancelled\n";
+            }
+
+            if (cmd.equals("help")) {
+                return helpInGame();
+            } else if (cmd.equals("redraw")) {
+                return redrawBoard();
+            } else if (cmd.equals("leave")) {
+                return leaveGame();
+            } else if (cmd.equals("move")) {
+                return makeMove(params);
+            } else if (cmd.equals("resign")) {
+                awaitingResignConfirm = true;
+                return "Are you sure you want to resign? (yes/no)\n";
+            } else if (cmd.equals("highlight")) {
+                return highlightMoves(params);
+            }
+            return "Unknown command. Type 'help' for list of commands.\n";
+        } catch (ResponseException e) {
+            return e.getMessage() + "\n";
+        }
+    }
+
     private String login(String[] params) throws ResponseException {
         if (params.length < 2) {
             return "Usage: login <username> <password>\n";
         }
         var auth = server.login(new UserData(params[0], params[1], null));
         this.authToken = auth.authToken();
+        this.state = State.LOGGED_IN;
         return "Logged in as " + auth.username() + "\n";
     }
 
@@ -89,6 +156,7 @@ public class ChessClient {
         }
         var auth = server.register(new UserData(params[0], params[1], params[2]));
         this.authToken = auth.authToken();
+        this.state = State.LOGGED_IN;
         return "Logged in as " + auth.username() + "\n";
     }
 
@@ -137,10 +205,7 @@ public class ChessClient {
         }
 
         server.joinGame(authToken, new JoinGameRequest(color, id));
-
-        var board = new chess.ChessBoard();
-        board.resetBoard();
-        BoardRenderer.renderBoard(board, color);
+        connectWebSocket(id, color);
         return "";
     }
 
@@ -156,16 +221,106 @@ public class ChessClient {
             return "Error: Invalid game ID. Please enter a valid number.\n";
         }
 
-        var board = new chess.ChessBoard();
-        board.resetBoard();
-        BoardRenderer.renderBoard(board, ChessGame.TeamColor.WHITE);
+        var games = server.listGames(authToken);
+        boolean exists = false;
+        for (var g : games) {
+            if (g.gameID() == id) {
+                exists = true;
+                break;
+            }
+        }
+        if (!exists) {
+            return "Error: Game " + id + " does not exist\n"
+        }
+        connectWebSocket(id, ChessGame.TeamColor.WHITE);
         return "";
+    }
+
+    private void connectWebSocket(int gameID, ChessGame.TeamColor viewColor) throws ResponseException{
+        ws = new WebSocketFacade(serverUrl, this);
+        ws.connect(authToken, gameID);
+        currentGameID = gameID;
+        perspective = viewColor;
+        state = State.IN_GAME;
     }
 
     private String logout() throws ResponseException {
         server.logout(authToken);
         this.authToken = null;
+        this.state = State.LOGGED_OUT;
         return "Logged out.\n";
+    }
+
+    private String redrawBoard() {
+        if (currentGame != null) {
+            BoardRenderer.renderBoard(currentGame.getBoard(), perspective);
+        }
+        return "";
+    }
+
+    private String leaveGame() throws ResponseException {
+        ws.leave(authToken, currentGameID);
+        ws.close();
+        ws = null;
+        currentGame = null;
+        currentGameID = -1;
+        state = State.LOGGED_IN;
+        return "Lef the game\n";
+    }
+
+    private String makeMove(String[] params) throws ResponseException {
+        if (params.lenght < 2 || params.length > 3) {
+            return "Usage: move <from> <to> [q|r|b|n]\n"
+        }
+        ChessPosition from = parsePosition(params[0]);
+        ChessPosition to = parsePosition(params[1]);
+        if (from == null || to == null) {
+            return "Error: invalid square. Use coordinates like e2 e4\n"
+        }
+
+        ChessPiece.PieceType promo = null;
+        if (params.length == 3) {
+            promo = parsePromotion(params[2]);
+            if (promo == null) {
+                return "Error: invalid promotion piece. use q, r, b or n\n"
+            }
+        }
+
+        ws.makeMove(authToken, currentGameID, new ChessMove(from, to, promo));
+        return "";
+    }
+
+    private String highlightMoves(String[] params) {
+        if (params.length != 1) {
+            return "Usage: highlight <square>\n";
+        }
+        if (currentGame == null) {
+            return "No game loaded\n"
+        }
+        ChessPosition pos = parsePosition(params[0]);
+        if (pos == null) {
+            return "Error: invalid square. Use coordinates like e2 e4\n"
+        }
+
+        Collection<ChessMove> moves = currentGame.validMoves(pos);
+        List<ChessPosition> destinations = new ArrayList<>();
+        if (moves != null) {
+            for (ChessMove move : moves) {
+                destinations.add(move.getEndPosition());
+            }
+        }
+        BoardRederer.renderBoard(currentGame.getBoard(), perspective, pos, destinations);
+        return "";
+    }
+
+    private String helpInGame() {
+        return "Commands:\n"
+                + "redraw\n"
+                + "leave\n"
+                + "move <from> <to> [q|r|b|n]\n"
+                + "resign\n"
+                + "highlight <square>\n"
+                + "help\n"
     }
 
     private String helpPreLogin() {
