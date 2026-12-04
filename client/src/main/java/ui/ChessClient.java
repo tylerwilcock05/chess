@@ -80,7 +80,7 @@ public class ChessClient implements ServerMessageHandler {
             } else if (cmd.equals("quit")) {
                 return "quit";
             }
-            return "Unkown command. Type 'help' for list of commands.\n";
+            return "Unknown command. Type 'help' for list of commands.\n";
         } catch (ResponseException e) {
             return e.getMessage() + "\n";
         }
@@ -230,7 +230,7 @@ public class ChessClient implements ServerMessageHandler {
             }
         }
         if (!exists) {
-            return "Error: Game " + id + " does not exist\n"
+            return "Error: Game " + id + " does not exist\n";
         }
         connectWebSocket(id, ChessGame.TeamColor.WHITE);
         return "";
@@ -265,24 +265,24 @@ public class ChessClient implements ServerMessageHandler {
         currentGame = null;
         currentGameID = -1;
         state = State.LOGGED_IN;
-        return "Lef the game\n";
+        return "Left the game\n";
     }
 
     private String makeMove(String[] params) throws ResponseException {
-        if (params.lenght < 2 || params.length > 3) {
-            return "Usage: move <from> <to> [q|r|b|n]\n"
+        if (params.length < 2 || params.length > 3) {
+            return "Usage: move <from> <to> [q|r|b|n]\n";
         }
         ChessPosition from = parsePosition(params[0]);
         ChessPosition to = parsePosition(params[1]);
         if (from == null || to == null) {
-            return "Error: invalid square. Use coordinates like e2 e4\n"
+            return "Error: invalid square. Use coordinates like e2 e4\n";
         }
 
         ChessPiece.PieceType promo = null;
         if (params.length == 3) {
             promo = parsePromotion(params[2]);
             if (promo == null) {
-                return "Error: invalid promotion piece. use q, r, b or n\n"
+                return "Error: invalid promotion piece. use q, r, b or n\n";
             }
         }
 
@@ -295,11 +295,11 @@ public class ChessClient implements ServerMessageHandler {
             return "Usage: highlight <square>\n";
         }
         if (currentGame == null) {
-            return "No game loaded\n"
+            return "No game loaded\n";
         }
         ChessPosition pos = parsePosition(params[0]);
         if (pos == null) {
-            return "Error: invalid square. Use coordinates like e2 e4\n"
+            return "Error: invalid square. Use coordinates like e2 e4\n";
         }
 
         Collection<ChessMove> moves = currentGame.validMoves(pos);
@@ -309,7 +309,7 @@ public class ChessClient implements ServerMessageHandler {
                 destinations.add(move.getEndPosition());
             }
         }
-        BoardRederer.renderBoard(currentGame.getBoard(), perspective, pos, destinations);
+        BoardRenderer.renderBoard(currentGame.getBoard(), perspective, pos, destinations);
         return "";
     }
 
@@ -320,7 +320,7 @@ public class ChessClient implements ServerMessageHandler {
                 + "move <from> <to> [q|r|b|n]\n"
                 + "resign\n"
                 + "highlight <square>\n"
-                + "help\n"
+                + "help\n";
     }
 
     private String helpPreLogin() {
