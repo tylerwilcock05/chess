@@ -8,6 +8,7 @@ import model.*;
 import org.jetbrains.annotations.NotNull;
 import service.*;
 import dataaccess.sql.*;
+import server.websocket.WebSocketHandler;
 
 import java.util.Map;
 
@@ -21,6 +22,7 @@ public class Server {
     private final ClearService clearService;
     private final UserService userService;
     private final GameService gameService;
+    private final WebSocketHandler webSocketHandler;
 
     public Server() {
         javalin = Javalin.create(config -> config.staticFiles.add("web"));
@@ -36,6 +38,7 @@ public class Server {
         clearService = new ClearService(userDAO, authDAO, gameDAO);
         userService = new UserService(userDAO, authDAO);
         gameService = new GameService(gameDAO, authDAO);
+        webSocketHandler = new WebSocketHandler(authDAO, gameDAO);
 
         // Register your endpoints and exception handlers here.
         javalin.delete("/db", this::clearDB);
@@ -45,6 +48,11 @@ public class Server {
         javalin.post("/game", this::createGame);
         javalin.get("/game", this::listGames);
         javalin.put("/game", this::joinGame);
+        javalin.ws("/ws", ws -> {
+            ws.onConnect(ctx -> ctx.enableAutomaticPings());
+            ws.onMessage(webSocketHandler::handleMessage);
+            ws.onClose(webSocketHandler::handleClose);
+        });
     }
 
     private void clearDB(@NotNull Context ctx) {
